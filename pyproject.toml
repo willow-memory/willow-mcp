@@ -174,7 +174,7 @@ web = [
 nestor = ["nestor-meaning>=0.7.0,<1.0.0"]
 # Sentry telemetry for the Bug Smash observability experiment. Opt-in only:
 # inert unless WILLOW_SENTRY_DSN is set at runtime (see observability.py).
-observability = ["sentry-sdk>=2.0,<3.0"]
+observability = ["sentry-sdk>=2.0,<4.0"]
 voice = [
     "numpy>=1.26,<3.0",
     "openwakeword>=0.6,<1.0",
