@@ -36,13 +36,12 @@ and the tags were right; only the prose was wrong. Corrections are made in a
 
 ### Added
 
-* **pull:** the sweep pulls checkouts the operator listed outside the github root ([c2113dc](https://github.com/willow-memory/willow-mcp/commit/c2113dc7c18bb1000e77cfe9fe1855ed24849ce8))
 * **pull:** the sweep pulls checkouts the operator listed outside the github root ([86a8170](https://github.com/willow-memory/willow-mcp/commit/86a8170c35047c23be77b3dafc6fdb08c5024602))
 
 
 ### Fixed
 
-* **nest:** read a PDF one page at a time, so memory stays one page's worth ([ea078f4](https://github.com/willow-memory/willow-mcp/commit/ea078f48907229608232f8f4102841a5fd2549be))
+* **nest:** read a PDF one page at a time, so memory stays one page's worth ([dd31281](https://github.com/willow-memory/willow-mcp/commit/dd312819db88f41a36c0fae7e5204ff4a80355cf))
 
 ## [2.102.2](https://github.com/willow-memory/willow-mcp/compare/v2.102.1...v2.102.2) (2026-11-03)
 
