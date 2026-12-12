@@ -6,4 +6,4 @@
 # regenerate it (INSTALL.md, "Regenerating the hash-pinned files") and review
 # the diff -- a hash is what root and the trust owner will run.
 psycopg2-binary>=2.9,<3.0
-cryptography>=42.0,<51.0
+cryptography>=42.0,<52.0
