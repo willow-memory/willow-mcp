@@ -355,6 +355,34 @@ def _github_root() -> Path:
     return Path.home() / "github"
 
 
+def load_pull_allowlist(*, path: Optional[Path] = None) -> list[Path]:
+    """The checkouts outside the github root the sweep may pull, as the
+    operator listed them in ``$WILLOW_HOME/constitutional/pull_allowlist.json``
+    (``{"clones": ["/abs/path", ...]}``), beside pip_sync's allowlist and
+    owned by the account that owns that folder, so neither a trigger nor
+    the bot can add to it. No file, an unreadable one, or a relative path:
+    nothing more than the root. There is no bundled default: a folder
+    outside the root is pulled only because the operator named it, and
+    still only when its ``origin`` is the trigger's repo."""
+    if path is None:
+        try:
+            path = paths.willow_home() / "constitutional" / "pull_allowlist.json"
+        except paths.RetiredHomeError:
+            return []
+    try:
+        body = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError):
+        return []
+    clones = body.get("clones") if isinstance(body, dict) else None
+    if not isinstance(clones, list):
+        return []
+    out: list[Path] = []
+    for c in clones:
+        if isinstance(c, str) and c and Path(c).expanduser().is_absolute():
+            out.append(Path(c).expanduser())
+    return out
+
+
 def _case_insensitive_dirs(parent: Path, target: str) -> list[Path]:
     """Child directories of ``parent`` whose name matches ``target`` case-
     insensitively — GitHub owner and repo names are case-insensitive, but two
@@ -366,7 +394,8 @@ def _case_insensitive_dirs(parent: Path, target: str) -> list[Path]:
 
 
 def resolve_clone_status(repo: str, *, root: Optional[Path] = None,
-                         runner: Optional[Callable] = None) -> dict:
+                         runner: Optional[Callable] = None,
+                         allowed: Optional[list[Path]] = None) -> dict:
     """``org/name`` -> the checkout under the github root whose ``origin`` is
     that repo, matching the owner directory and the repo directory case-
     insensitively (GitHub owner/repo names are case-insensitive; the clone on
@@ -374,7 +403,9 @@ def resolve_clone_status(repo: str, *, root: Optional[Path] = None,
     <name>`` first (the org layout this box uses), then the flat
     ``<root>/<name>``. Verified by remote URL, never by folder name alone.
     Exactly one verified match wins a layout; two candidates differing only
-    by case is ``EAMBIG`` naming both, never a guess.
+    by case is ``EAMBIG`` naming both, never a guess. Last, the checkouts the
+    operator listed outside the root (``allowed``, :func:`load_pull_allowlist`),
+    verified the same way.
 
     Returns ``{"clone": Path|None, "error": None|"EAMBIG", "candidates": [...]}``.
     """
@@ -405,13 +436,21 @@ def resolve_clone_status(repo: str, *, root: Optional[Path] = None,
     if len(flat_matches) > 1:
         return {"clone": None, "error": "EAMBIG", "candidates": [str(m) for m in flat_matches]}
 
+    listed = [d for d in (allowed or []) if _verified(d)]
+    if len(listed) == 1:
+        return {"clone": listed[0], "error": None, "candidates": []}
+    if len(listed) > 1:
+        return {"clone": None, "error": "EAMBIG", "candidates": [str(m) for m in listed]}
+
     return {"clone": None, "error": None, "candidates": []}
 
 
 def _flag_named_clone(flag: Path, *, root: Path,
-                      runner: Optional[Callable] = None) -> tuple[str, Optional[Path]]:
+                      runner: Optional[Callable] = None,
+                      allowed: Optional[list[Path]] = None) -> tuple[str, Optional[Path]]:
     """``(repo, clone)`` from a flag whose body is ``{"repo": ..., "clone": ...}``,
-    when that clone sits under ``root`` and its ``origin`` is that repo. A clone
+    when that clone sits under ``root``, or is exactly one the operator
+    listed (``allowed``), and its ``origin`` is that repo. A clone
     whose folder isn't named for its repo (``safe-app-store-public`` holding
     ``rudi193-cmd/safe-app-store``) is found this way and no other. Verified
     by remote URL like every other match; ``("", None)`` for a plain flag or
@@ -431,7 +470,10 @@ def _flag_named_clone(flag: Path, *, root: Path,
     if f"trigger-{repo.replace('/', '-')}.flag".lower() != flag.name.lower():
         return "", None
     cand = Path(named).expanduser()
-    if not cand.is_absolute() or not cand.resolve().is_relative_to(root.resolve()):
+    if not cand.is_absolute():
+        return "", None
+    listed = {a.resolve() for a in (allowed or [])}
+    if not (cand.resolve().is_relative_to(root.resolve()) or cand.resolve() in listed):
         return "", None
     if not (cand / ".git").exists():
         return "", None
@@ -450,7 +492,8 @@ def resolve_clone(repo: str, *, root: Optional[Path] = None,
 
 def sweep_triggers(app_id: str, *, project: str, session: str = "", ledger=None,
                    root: Optional[Path] = None, triggers: Optional[Path] = None,
-                   runner: Optional[Callable] = None) -> dict:
+                   runner: Optional[Callable] = None,
+                   allowed: Optional[list[Path]] = None) -> dict:
     """Consume every ``trigger-<owner>-<repo>.flag`` willow-bot left: resolve
     the clone, pull it home, remove the flag on success. A refusal leaves the
     flag in place (so the next sweep tries again once the tree is clean) and
@@ -466,17 +509,19 @@ def sweep_triggers(app_id: str, *, project: str, session: str = "", ledger=None,
     if not tdir.is_dir():
         return {"ok": True, "triggers_dir": str(tdir), "present": False, "swept": []}
     results = []
+    allowed = load_pull_allowlist() if allowed is None else allowed
     for flag in sorted(tdir.glob("trigger-*.flag")):
         stem = flag.name[len("trigger-"):-len(".flag")]
         # willow-bot writes owner-repo with '/' -> '-'; owners do not contain
         # '-' in this fleet's orgs except as a real hyphen, so split on the
         # first '-' that yields an existing clone.
-        repo, clone = _flag_named_clone(flag, root=root or _github_root(), runner=runner)
+        repo, clone = _flag_named_clone(flag, root=root or _github_root(), runner=runner,
+                                        allowed=allowed)
         ambiguous = None
         parts = [] if clone is not None else stem.split("-")
         for i in range(1, len(parts)):
             cand = f"{'-'.join(parts[:i])}/{'-'.join(parts[i:])}"
-            status = resolve_clone_status(cand, root=root, runner=runner)
+            status = resolve_clone_status(cand, root=root, runner=runner, allowed=allowed)
             if status["clone"] is not None:
                 repo, clone = cand, status["clone"]
                 break
