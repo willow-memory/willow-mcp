@@ -31,6 +31,72 @@ merge-commit title while omitting `0073767`, a genuine fix. The version numbers
 and the tags were right; only the prose was wrong. Corrections are made in a
 `docs:` commit, which is hidden and cuts no release of its own.
 
+## [2.103.0](https://github.com/willow-memory/willow-mcp/compare/v2.102.2...v2.103.0) (2026-12-04)
+
+
+### Added
+
+* **pull:** the sweep pulls checkouts the operator listed outside the github root ([86a8170](https://github.com/willow-memory/willow-mcp/commit/86a8170c35047c23be77b3dafc6fdb08c5024602))
+
+
+### Fixed
+
+* **nest:** read a PDF one page at a time, so memory stays one page's worth ([dd31281](https://github.com/willow-memory/willow-mcp/commit/dd312819db88f41a36c0fae7e5204ff4a80355cf))
+
+## [2.102.2](https://github.com/willow-memory/willow-mcp/compare/v2.102.1...v2.102.2) (2026-11-03)
+
+
+### Fixed
+
+* **gates:** the worker chip sets its label as text, not HTML ([eb16b26](https://github.com/willow-memory/willow-mcp/commit/eb16b26fe201a2f083a482ea43daaaa31e2e4ae9))
+
+## [2.102.1](https://github.com/willow-memory/willow-mcp/compare/v2.102.0...v2.102.1) (2026-11-01)
+
+
+### Fixed
+
+* **onescript:** the one-script child is told where one-script is ([47e84f1](https://github.com/willow-memory/willow-mcp/commit/47e84f1934c57dd3acb145c8e0d8806baaca3cd6))
+
+## [2.102.0](https://github.com/willow-memory/willow-mcp/compare/v2.101.0...v2.102.0) (2026-11-01)
+
+
+### Added
+
+* **onescript:** rat_turn takes an optional ctx ([fba4dba](https://github.com/willow-memory/willow-mcp/commit/fba4dbab52f283bcbc7f5e660da9e4b5068773e2))
+
+## [2.101.0](https://github.com/willow-memory/willow-mcp/compare/v2.100.0...v2.101.0) (2026-11-01)
+
+
+### Added
+
+* **onescript:** rat_turn returns the run's transcript ([fafb75c](https://github.com/willow-memory/willow-mcp/commit/fafb75c7061a324763f4617b228b78a84eab01dd))
+
+
+### Fixed
+
+* **onescript:** split rat_turn's stderr on "\n" only ([957690e](https://github.com/willow-memory/willow-mcp/commit/957690e2552bceae6b2d2f3accc10e2b1966d298))
+
+## [2.100.0](https://github.com/willow-memory/willow-mcp/compare/v2.99.6...v2.100.0) (2026-11-01)
+
+
+### Added
+
+* **onescript:** rat_turn takes an optional max_turns ([3a1d44c](https://github.com/willow-memory/willow-mcp/commit/3a1d44cf20a8fc4c1fa34f9e2f435753ef2b3ca7))
+
+## [2.99.6](https://github.com/willow-memory/willow-mcp/compare/v2.99.5...v2.99.6) (2026-10-31)
+
+
+### Fixed
+
+* **pull:** sweep a trigger flag's named clone when its folder isn't the repo's name ([6a94a35](https://github.com/willow-memory/willow-mcp/commit/6a94a35a7bb4e588b0a8286dd87ba802fbbe3f14))
+
+## [2.99.5](https://github.com/willow-memory/willow-mcp/compare/v2.99.4...v2.99.5) (2026-10-31)
+
+
+### Fixed
+
+* **web_search:** decide raw.githubusercontent.com, jeles 0.17.1's almanac host ([7c68306](https://github.com/willow-memory/willow-mcp/commit/7c68306e6421e2535ef5daeb1c02250737305f39))
+
 ## [2.99.4](https://github.com/willow-memory/willow-mcp/compare/v2.99.3...v2.99.4) (2026-10-31)
 
 

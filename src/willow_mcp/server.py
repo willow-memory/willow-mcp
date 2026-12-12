@@ -6099,7 +6099,9 @@ def onescript_run_execute(
     `keys_export` (public half of the signing keyring only), `checkin`,
     `scope`, `seal` (subject + optional pair_id), `serve` (by/match/upto +
     max_chars), `rat_turn` (model = an installed local Ollama tag, task =
-    bounded text), `turn` (bite), `checkout`. `args` is validated per step
+    bounded text, optional max_turns 1-16, else ratatosk's 4, optional ctx
+    512-16384 tokens, else the rung's or 4096), `turn` (bite),
+    `checkout`. `args` is validated per step
     against a closed shape; argv, interpreter, paths and environment are fixed
     by the verb, never the caller's (willow-bot's `one-script` from the bot
     venv, ratatosk from the box; the child sees only HOME, PATH, WILLOW_HOME,
@@ -6112,7 +6114,10 @@ def onescript_run_execute(
     its OWN name (`onescript_run_execute`) like `git_pull_execute`;
     only `orchestrator` carries it (not `full_access`, not `steward_sweep`).
     `rat_turn` starts from an emptied proposals file and discards a failed or
-    capped run's partial rows. `checkin` takes an optional
+    capped run's partial rows, and returns the run's `transcript` (the model's
+    text, each refusal and its reason, each row's path and claim; at most 40
+    entries of 300 characters, redacted, never in the receipt), failed runs
+    included. `checkin` takes an optional
     `resolve="put_back"` that removes a stray `proposals.jsonl` (a prior
     `rat_turn`'s leftover that otherwise HARD CLOSES the box as "written
     outside the run") before the review runs, so the box opens headless; the

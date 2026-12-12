@@ -23,7 +23,8 @@ Shape, deliberately narrow:
   file and the proposals file sit under that checkout's ``.flow/onescript``;
   the signing keyring and its public export sit under ``$WILLOW_HOME``.
 * **A minimal child environment.** ``HOME``, ``PATH``, ``WILLOW_HOME``,
-  ``NESTOR_DB``/``WILLOW_NESTOR_DB``, ``ONESCRIPT_GROVE`` and a loopback
+  ``NESTOR_DB``/``WILLOW_NESTOR_DB``, ``ONESCRIPT_GROVE``, ``ONESCRIPT_HOME``
+  (the verified clone's ``one-script``, never inherited) and a loopback
   ``OLLAMA_HOST`` — no provider keys, no proxy variables, and in particular no
   ``WILLOW_KEYRING`` (it names the *signing* ring; the one-script reads the
   public export only).
@@ -83,12 +84,38 @@ STEPS = tuple(TIMEOUTS)
 ENV_ALLOW = (
     "HOME", "PATH", "WILLOW_HOME", "NESTOR_DB", "WILLOW_NESTOR_DB",
     "ONESCRIPT_GROVE", "OLLAMA_HOST",
+    # Always overwritten with the verified clone's one-script (`_run_locked`):
+    # ratatosk's reach otherwise walks up to the first `.git` from its installed
+    # package, and on this box that is the vault, not the repos (rat_turn
+    # f3690c36: "no one-script at …/sean-data-vault/willow-bot/one-script"), so
+    # its redact failed closed and hid every provider error.
+    "ONESCRIPT_HOME",
 )
 
 WS = ("who", "what", "when", "where")
 MAX_TASK = 2000
 MAX_VALUE = 200
 MAX_CHARS_CAP = 60000  # ratatosk reads at most 64 KiB of served file
+#: ``rat_turn``'s optional ``max_turns``, passed as ratatosk's ``--max-turns``.
+#: A model that proposes one row a request needs N turns for N rows and one
+#: more to stop, so ratatosk's default of 4 caps a clean run at 3 rows. The
+#: ceiling is ratatosk's own MAX_PROPOSALS (16); its 180 s wall clock still binds.
+MAX_TURNS_CAP = 16
+#: ``rat_turn``'s optional ``ctx``, passed as ratatosk's ``--ctx`` (Ollama's
+#: ``num_ctx``). Every turn resends the whole conversation, so a run that has
+#: written its rows can still end ``ctx_full`` on the request that lets it stop
+#: (rat_turn 49e7eb23: four correct rows, then "the next request would overflow
+#: ctx" at 4096). The floor is ratatosk's own (it refuses under 512); the
+#: ceiling keeps the KV cache inside what a 4 GB card plus RAM will hold.
+MIN_CTX, MAX_CTX = 512, 16384
+#: ``rat_turn`` runs ratatosk with ``-v``, which writes the run's transcript to
+#: stderr as JSON lines. The desk gets what each turn did — the model's text,
+#: each refusal and its reason, each row recorded — so a silent, capped or
+#: ctx-full run can be read instead of guessed at. Bounded and redacted; it
+#: rides on the result only, never into the FRANK receipt.
+TRANSCRIPT_ROLES = ("assistant", "refused", "nudge", "error", "propose", "escalate")
+MAX_TRANSCRIPT = 40
+MAX_TRANSCRIPT_TEXT = 300
 MAX_STDOUT = 200_000
 #: The one script's exit 42, ΔΣ=42. The operator (2026-10-21): "42 just means I
 #: don't have enough information to say a human said this was true." The step
@@ -356,11 +383,19 @@ def _model_shape(model) -> str:
     return model
 
 
-def _rat_args(args: dict) -> tuple[str, str]:
-    """(task, model), every argument checked before the proposals file is touched."""
-    _only(args, {"model", "task"})
+def _rat_args(args: dict) -> tuple[str, str, list[str]]:
+    """(task, model, flags), every argument checked before the proposals file is
+    touched. ``max_turns`` and ``ctx`` are optional; left out, ratatosk keeps
+    its defaults."""
+    _only(args, {"model", "task", "max_turns", "ctx"})
     task = _text(args.get("task"), "task", MAX_TASK)
-    return task, _model_shape(args.get("model"))
+    model = _model_shape(args.get("model"))
+    flags: list[str] = []
+    if args.get("max_turns") is not None:
+        flags += ["--max-turns", str(_int(args["max_turns"], "max_turns", 1, MAX_TURNS_CAP))]
+    if args.get("ctx") is not None:
+        flags += ["--ctx", str(_int(args["ctx"], "ctx", MIN_CTX, MAX_CTX))]
+    return task, model, flags
 
 
 def _turn_args(args: dict) -> tuple[str, bool]:
@@ -475,6 +510,45 @@ def _tail(text: str) -> str:
     return "\n".join(text.strip().splitlines()[-_TAIL_LINES:])
 
 
+def _clip(value) -> str:
+    text = _redact(value if isinstance(value, str) else "")
+    return text if len(text) <= MAX_TRANSCRIPT_TEXT else text[:MAX_TRANSCRIPT_TEXT] + "…"
+
+
+def _rat_transcript(err: str) -> tuple[list[dict], bool]:
+    """ratatosk ``-v``'s JSON lines, kept to the roles that say what a turn did.
+
+    A line that is not a JSON object with a known role is skipped (stderr also
+    carries ratatosk's own ``[onescript] refused:`` lines). The served block is
+    never in it: ratatosk logs the user turn as a placeholder, and that role is
+    not kept. A recorded row is its path and claim, not its data."""
+    entries: list[dict] = []
+    truncated = False
+    # "\n" only: ratatosk writes ensure_ascii=False, so a model's U+2028/U+2029
+    # or \x85 sits raw inside one JSON line, and splitlines() would cut it there.
+    for line in err.split("\n"):
+        try:
+            obj = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(obj, dict) or obj.get("role") not in TRANSCRIPT_ROLES:
+            continue
+        if len(entries) >= MAX_TRANSCRIPT:
+            truncated = True
+            break
+        entry = {"role": obj["role"]}
+        if isinstance(obj.get("tool"), str):
+            entry["tool"] = _clip(obj["tool"])
+        row = obj.get("row")
+        if isinstance(row, dict):
+            entry["path"] = _clip(row.get("path"))
+            entry["text"] = _clip(row.get("claim"))
+        else:
+            entry["text"] = _clip(obj.get("text"))
+        entries.append(entry)
+    return entries, truncated
+
+
 def _digest(step: str, args: dict) -> str:
     blob = json.dumps({"step": step, "args": args}, sort_keys=True, default=str)
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:16]
@@ -547,7 +621,7 @@ def _plan(step: str, args: dict, ctx: _Ctx, lister: Callable) -> dict:
             argv += ["--proposal", str(ctx.proposals)]
         return {"argv": argv, "cwd": cwd, "uses_proposals": use}
     if step == "rat_turn":
-        task, model = _rat_args(args)
+        task, model, flags = _rat_args(args)
         early = _check_model(model, lister)
         if early is not None:
             return {"result": early}
@@ -557,7 +631,7 @@ def _plan(step: str, args: dict, ctx: _Ctx, lister: Callable) -> dict:
             return {"result": _unreachable(
                 f"ratatosk is not installed at {ctx.venv_absent(RAT_VENV) or ctx.rat}; the onescript model seat cannot run")}
         return {"argv": [str(ctx.rat), "--onescript", "--served", str(ctx.served),
-                         "--out", str(ctx.proposals), "--model", model, task],
+                         "--out", str(ctx.proposals), "-v", "--model", model, *flags, task],
                 "cwd": ctx.home}
     raise _Refusal("EINVAL", f"unknown step {step!r}; steps are {list(STEPS)}")
 
@@ -740,8 +814,20 @@ def _run_locked(step, args, ctx, home, digest, pair_id, locked, lister,
     if "result" in plan:
         return _finish(step, plan["result"], digest, ledger, project, app_id, session, ran=False)
     env = _child_env(home)
+    env["ONESCRIPT_HOME"] = str(ctx.one_script)  # the verified clone, never inherited
     run = _run_child(plan["argv"], env=env, cwd=plan["cwd"], timeout=TIMEOUTS[step])
+    transcript: Optional[tuple[list[dict], bool]] = None
+    if step == "rat_turn" and "err" in run:
+        # -v's JSON lines are the transcript, not an error: take them out of
+        # stderr so a failed run's reason and tail read as they did before -v.
+        transcript = _rat_transcript(run["err"])
+        run = {**run, "err": "\n".join(ln for ln in run["err"].split("\n")
+                                       if not ln.lstrip().startswith("{"))}
     shaped = _shape(step, run)
+    if transcript is not None:
+        shaped["transcript"], truncated = transcript
+        if truncated:
+            shaped["transcript_truncated"] = True
     extra: dict = dict(put_back)
     if step == "turn" and plan.get("uses_proposals"):
         # A run's rows are used once: whatever `turn` read, success or refusal,

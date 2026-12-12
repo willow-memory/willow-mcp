@@ -7,7 +7,9 @@ touches a remote.
 """
 from __future__ import annotations
 
+import json
 import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -370,6 +372,118 @@ def test_sweep_reports_a_flag_with_no_clone(tmp_path):
                              runner=_MultiGit({}))
     r = out["swept"][0]
     assert r["error"] == "ENOCLONE" and r["flag"] == "trigger-someone-nowhere.flag"
+
+
+def _clone_flag(triggers, repo, clone):
+    flag = triggers / f"trigger-{repo.replace('/', '-')}.flag"
+    flag.write_text(json.dumps({"at": "2026-10-20T12:40:14Z", "repo": repo,
+                                "clone": str(clone), "layout": "scan"}))
+    return flag
+
+
+def test_sweep_pulls_the_clone_a_flag_names_when_its_folder_isnt_the_repos_name(tmp_path):
+    """2026-10-31: rudi193-cmd/safe-app-store lives at github/safe-app-store-public;
+    the flag said so, the sweep read only the flag's name, and refused it
+    ENOCLONE every tick for eleven days."""
+    root = tmp_path / "github"
+    public = root / "safe-app-store-public"
+    (public / ".git").mkdir(parents=True)
+    triggers = tmp_path / "gitsync"
+    triggers.mkdir()
+    flag = _clone_flag(triggers, "rudi193-cmd/safe-app-store", public)
+    git = _MultiGit({str(public): _FakeGit(
+        remote_url="https://github.com/rudi193-cmd/safe-app-store.git", current="master")})
+    out = plx.sweep_triggers("willow", project="fleet", root=root, triggers=triggers, runner=git)
+    r = out["swept"][0]
+    assert r["ok"] and r["repo"] == "rudi193-cmd/safe-app-store" and r["checkout"] == str(public)
+    assert not flag.exists()
+
+
+@pytest.mark.parametrize("why", ["other-remote", "outside-root", "not-its-flag"])
+def test_a_flags_named_clone_is_used_only_when_it_verifies(tmp_path, why):
+    root = tmp_path / "github"
+    public = (tmp_path / "elsewhere" if why == "outside-root" else root) / "safe-app-store-public"
+    (public / ".git").mkdir(parents=True)
+    root.mkdir(exist_ok=True)
+    triggers = tmp_path / "gitsync"
+    triggers.mkdir()
+    flag = _clone_flag(triggers, "rudi193-cmd/safe-app-store", public)
+    if why == "not-its-flag":
+        flag = flag.rename(triggers / "trigger-someone-nowhere.flag")
+    url = ("https://github.com/someone/else.git" if why == "other-remote"
+           else "https://github.com/rudi193-cmd/safe-app-store.git")
+    git = _MultiGit({str(public): _FakeGit(remote_url=url, current="master")})
+    r = plx.sweep_triggers("willow", project="fleet", root=root, triggers=triggers,
+                           runner=git)["swept"][0]
+    assert r["error"] == "ENOCLONE" and flag.exists()
+
+
+def _workshop(tmp_path):
+    root = tmp_path / "github"
+    root.mkdir(exist_ok=True)
+    games = tmp_path / "workshop" / "die-namic-games"
+    (games / ".git").mkdir(parents=True)
+    triggers = tmp_path / "gitsync"
+    triggers.mkdir()
+    return root, games, triggers
+
+
+@pytest.mark.parametrize("by", ["named", "by-name"])
+def test_a_checkout_the_operator_listed_outside_the_root_is_pulled(tmp_path, by):
+    """2026-12-03: the workshop's checkouts sit beside the github root; the
+    operator lists them, and the sweep pulls them as it pulls any other, by
+    a flag naming the clone or by the repo's name."""
+    root, games, triggers = _workshop(tmp_path)
+    repo = "someone/die-namic-games"
+    if by == "named":
+        flag = _clone_flag(triggers, repo, games)
+    else:
+        flag = triggers / "trigger-someone-die-namic-games.flag"
+        flag.write_text("x\n")
+    git = _MultiGit({str(games): _FakeGit(remote_url=f"https://github.com/{repo}.git", current="main")})
+    r = plx.sweep_triggers("willow", project="fleet", root=root, triggers=triggers, runner=git,
+                           allowed=[games])["swept"][0]
+    assert r["ok"] and r["repo"] == repo and r["checkout"] == str(games)
+    assert not flag.exists()
+
+
+@pytest.mark.parametrize("why", ["not-listed", "other-remote"])
+def test_a_checkout_outside_the_root_is_pulled_only_when_listed_and_verified(tmp_path, why):
+    root, games, triggers = _workshop(tmp_path)
+    repo = "someone/die-namic-games"
+    flag = _clone_flag(triggers, repo, games)
+    url = "https://github.com/else/where.git" if why == "other-remote" else f"https://github.com/{repo}.git"
+    git = _MultiGit({str(games): _FakeGit(remote_url=url, current="main")})
+    allowed = [] if why == "not-listed" else [games]
+    r = plx.sweep_triggers("willow", project="fleet", root=root, triggers=triggers, runner=git,
+                           allowed=allowed)["swept"][0]
+    assert r["error"] == "ENOCLONE" and flag.exists()
+
+
+def test_a_folder_inside_a_listed_checkout_is_not_itself_listed(tmp_path):
+    root, games, triggers = _workshop(tmp_path)
+    inner = games / "vendored"
+    (inner / ".git").mkdir(parents=True)
+    repo = "someone/die-namic-games"
+    _clone_flag(triggers, repo, inner)
+    url = f"https://github.com/{repo}.git"
+    git = _MultiGit({str(games): _FakeGit(remote_url=url, current="main"),
+                     str(inner): _FakeGit(remote_url=url, current="main")})
+    r = plx.sweep_triggers("willow", project="fleet", root=root, triggers=triggers, runner=git,
+                           allowed=[games])["swept"][0]
+    # the flag's own clone isn't listed, so the repo's name finds the listed one
+    assert r["ok"] and r["checkout"] == str(games)
+
+
+def test_the_allowlist_is_the_operators_file_and_nothing_else(tmp_path):
+    f = tmp_path / "pull_allowlist.json"
+    assert plx.load_pull_allowlist(path=f) == []  # no file: the root alone
+    f.write_text("not json")
+    assert plx.load_pull_allowlist(path=f) == []
+    f.write_text(json.dumps({"clones": ["/w/games", "relative/no", 7, "", "~/w/osier"]}))
+    got = plx.load_pull_allowlist(path=f)
+    assert got == [Path("/w/games"), Path("~/w/osier").expanduser()]
+    assert plx.load_pull_allowlist() == [], "the test home holds no allowlist"
 
 
 def test_sweep_says_absent_when_there_is_no_trigger_dir(tmp_path):
